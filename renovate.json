@@ -1,6 +1,53 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:base"
+    "config:recommended"
+  ],
+  "prConcurrentLimit": 10,
+  "prHourlyLimit": 20,
+  "dependencyDashboard": true,
+  "dependencyDashboardApproval": false,
+  "enabledManagers": [
+    "pep621",
+    "github-actions"
+  ],
+  "packageRules": [
+    {
+      "description": "Label GitHub Actions updates",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "labels": [
+        "github-actions"
+      ]
+    },
+    {
+      "description": "Label Python dependency updates, and keep minimum versions as they are: the runtime is a library, so it only widens a range when a new release falls outside it",
+      "matchManagers": [
+        "pep621"
+      ],
+      "labels": [
+        "python"
+      ],
+      "rangeStrategy": "widen"
+    },
+    {
+      "description": "Automerge safe GitHub Actions patch updates",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchUpdateTypes": [
+        "patch"
+      ],
+      "automerge": true,
+      "automergeType": "pr"
+    },
+    {
+      "description": "Require dashboard approval for major updates",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "dependencyDashboardApproval": true
+    }
   ]
 }
