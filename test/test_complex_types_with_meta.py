@@ -12,6 +12,7 @@ from pydantic import ConfigDict, Field, ValidationError
 from rune.runtime.base_data_class import BaseDataClass
 from rune.runtime.metadata import BaseReference, Reference
 from rune.runtime.object_builder import ObjectBuilder
+from rune.runtime.reference_list import _ReferenceList
 
 
 class CashFlow(BaseDataClass):
@@ -62,7 +63,8 @@ class ReferenceLoanBook(BaseDataClass):
     refd: Annotated[CashFlow | BaseReference | None,
                     CashFlow.serializer(), CashFlow.validator(('@key', '@ref'))] = None
     refs: Annotated[list[CashFlow | BaseReference | None],
-                    CashFlow.serializer(), CashFlow.validator(('@key', '@ref'))] = Field(default_factory=list)
+                    CashFlow.serializer(), CashFlow.validator(('@key', '@ref'))] = Field(
+                        ..., min_length=1, max_length=2)
     _KEY_REF_CONSTRAINTS = {'refd': {'@ref'}, 'refs': {'@ref'}}
 
 
@@ -215,6 +217,26 @@ def test_complex_fields_enforce_structure(load_model, bounded_loan_book, field_n
         load_model(bounded_loan_book, data)
 
 
+def test_complex_list_reports_all_invalid_items(load_model, bounded_loan_book):
+    '''Each invalid value keeps its index and the name of the failing field.'''
+    data = {'loans': [{'currency': 'EURO', 'amount': '1'}, {'currency': 'USD', 'amount': '-1'}]}
+    with pytest.raises(ValidationError) as error:
+        load_model(bounded_loan_book, data)
+
+    assert [(e['loc'], e['type']) for e in error.value.errors()] == [
+        (('loans', 0, 'currency'), 'string_too_long'),
+        (('loans', 1, 'amount'), 'greater_than_equal'),
+    ]
+
+
+def test_bounded_complex_list_round_trip(bounded_loan_book):
+    '''Both items at the upper bound survive Rune validation and serialization.'''
+    loans = [{'currency': 'EUR', 'amount': '1'}, {'currency': 'USD', 'amount': '2'}]
+    model = bounded_loan_book.rune_deserialize({'loans': loans})
+
+    assert json.loads(model.rune_serialize())['loans'] == loans
+
+
 def test_complex_list_accepts_declared_nullable_items(load_model, bounded_loan_book):
     '''Item nullability belongs to the list schema rather than the model decoder.'''
     model = load_model(bounded_loan_book, {'loans': [None]})
@@ -238,15 +260,55 @@ def test_complex_fields_keep_subtypes_with_container_validation(bounded_loan_boo
     assert model.validate_model() == []
 
 
-def test_complex_field_revalidation_enforces_cardinality(bounded_loan_book):
+@pytest.mark.parametrize('count', [0, 3])
+def test_complex_field_revalidation_enforces_cardinality(bounded_loan_book, count):
     '''An invalid assignment must still fail explicit validation and serialization.'''
     model = bounded_loan_book(loans=[CashFlow(currency='EUR', amount=1)])
-    model.loans = []
+    model.loans = model.loans * count
 
     with pytest.raises(ValidationError):
         model.validate_model()
     with pytest.raises(ValidationError):
         model.rune_serialize()
+
+
+@pytest.mark.parametrize('count, error_type', [(0, 'too_short'), (3, 'too_long')])
+def test_reference_list_enforces_cardinality(load_model, count, error_type):
+    '''Every reference counts, even if several entries share one target.'''
+    data = {'refd': {'@key': 'loan', 'currency': 'EUR', 'amount': '1'}, 'refs': [{'@ref': 'loan'}] * count}
+    with pytest.raises(ValidationError) as error:
+        load_model(ReferenceLoanBook, data)
+
+    assert [(e['loc'], e['type']) for e in error.value.errors()] == [(('refs',), error_type)]
+
+
+@pytest.mark.parametrize('count', [0, 3])
+def test_reference_list_revalidation_enforces_cardinality(count):
+    '''Changing a resolved reference list must preserve the field's bounds.'''
+    model = ReferenceLoanBook.rune_deserialize({
+        'refd': {'@key': 'loan', 'currency': 'EUR', 'amount': '1'},
+        'refs': [{'@ref': 'loan'}],
+    })
+    model.refs = model.refs * count
+
+    with pytest.raises(ValidationError):
+        model.validate_model()
+    with pytest.raises(ValidationError):
+        model.rune_serialize()
+    with pytest.raises(ValidationError):
+        ObjectBuilder(ReferenceLoanBook, refs=model.refs).to_model()
+
+
+def test_bounded_reference_list_round_trip():
+    '''A forward reference and its inline target retain distinct occurrences.'''
+    refs = [{'@ref': 'loan'}, {'@key': 'loan', 'currency': 'EUR', 'amount': '1'}]
+    model = ReferenceLoanBook.rune_deserialize({'refs': refs})
+
+    assert isinstance(model.refs, _ReferenceList)
+    assert model.refs[0] is model.refs[1]
+    assert model.resolve_ref_key('refs', 0) == 'loan'
+    assert model.resolve_ref_key('refs', 1) is None
+    assert json.loads(model.rune_serialize())['refs'] == refs
 
 
 def test_reference_fields_report_only_the_invalid_inline_values(load_model):

@@ -1,20 +1,8 @@
 '''Tests for (0..*) cardinality fields whose element types carry metadata.
 
-Regression tests for the bug where EnumWithMetaMixin.deserialize and
-BasicTypeMetaDataMixin.deserialize called model._init_meta(allowed_meta)
-unconditionally, without guarding against the case where model is a list.
-
-When Pydantic's validator is placed on the outer Annotated wrapper of a
-list-cardinality field (the pattern the Python generator uses for deferred
-bundled types), Pydantic passes the entire list to the validator in a single
-call instead of calling it per-element.  The existing code then does:
-
-    model = obj          # obj is a list
-    ...                  # no isinstance branch matches a list
-    model._init_meta(…)  # AttributeError: 'list' has no _init_meta
-
-The enum and basic type tests call deserialize directly. The complex type
-tests exercise the field annotations emitted by the generator.
+The enum and basic type factories support direct list calls and initialize
+metadata on each item. Generated enum and complex fields use a decoder per
+item, leaving the list schema to Pydantic.
 '''
 from enum import Enum
 from typing import Annotated
@@ -34,11 +22,11 @@ class Color(EnumWithMetaMixin, Enum):
 
 
 # ---------------------------------------------------------------------------
-# EnumWithMetaMixin.deserialize — line 706 in metadata.py
+# EnumWithMetaMixin.deserialize
 # ---------------------------------------------------------------------------
 
 def test_enum_deserialize_list_does_not_raise():
-    '''deserialize must not raise when obj is a list (Pydantic list-level call)'''
+    '''The public enum factory still accepts a list of values.'''
     result = Color.deserialize(['RED', 'BLUE'], allowed_meta=set())
     assert isinstance(result, list)
     assert len(result) == 2
@@ -81,7 +69,7 @@ def test_enum_deserialize_dict_still_works():
 
 
 # ---------------------------------------------------------------------------
-# BasicTypeMetaDataMixin.deserialize — line 523 in metadata.py
+# BasicTypeMetaDataMixin.deserialize
 # ---------------------------------------------------------------------------
 
 def test_strwithmeta_deserialize_list_does_not_raise():

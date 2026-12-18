@@ -594,6 +594,21 @@ def test_basic_and_enum_reference_lists_round_trip(attribute, value):
     assert json.loads(model.rune_serialize())[attribute] == data[attribute]
 
 
+@pytest.mark.parametrize('wrapped', [False, True], ids=['list', 'cow_list'])
+def test_enum_reference_list_preserves_wrappers_and_occurrences(wrapped):
+    '''Revalidating an enum list must retain each reference and its original target.'''
+    data = {'colours': [{'@key:external': 'red', '@data': 'Red'}, {'@ref:external': 'red'}]}
+    source = BasicReferenceHolder.rune_deserialize(data)
+    values = rune_cow(source).colours if wrapped else source.colours
+    model = BasicReferenceHolder.model_validate({'colours': values}, strict=True)
+
+    assert model.colours is not source.colours
+    assert model.colours[0] is model.colours[1] is source.colours[0]
+    assert model.resolve_ref_key('colours', 0) is None
+    assert model.resolve_ref_key('colours', 1) == 'red'
+    assert json.loads(model.rune_serialize(warnings='error'))['colours'] == data['colours']
+
+
 def test_inherited_list_reference_constraints_and_overrides():
     '''New subclass constraints do not hide inherited fields' permissions.'''
     class ExtendedHolder(Holder):
