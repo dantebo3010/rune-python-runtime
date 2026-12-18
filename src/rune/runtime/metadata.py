@@ -502,15 +502,6 @@ class ComplexTypeMetaDataMixin(BaseMetaDataMixin):
         return res
 
     @classmethod
-    def deserialize(cls, obj, allowed_meta: set[str]):
-        '''method used as pydantic `validator`'''
-        obj = rune_unwrap_proxy(obj)
-        if isinstance(obj, list):
-            processed = [cls.deserialize(item, allowed_meta) for item in obj]
-            return obj.with_values(processed) if isinstance(obj, _ReferenceList) else processed
-        return cls._deserialize_scalar(obj, allowed_meta)
-
-    @classmethod
     def _deserialize_scalar(cls, obj, allowed_meta: set[str]):
         '''Decode one unwrapped model value; field schemas handle containers and nulls.'''
         if isinstance(obj, cls):
@@ -581,22 +572,38 @@ class _ComplexTypeValidator:
 
     def __get_pydantic_core_schema__(self, source_type: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
         '''Build the field schema with Rune decoding confined to model values.'''
-        return handler(self._annotate_values(source_type))
+        annotated, matched = self._annotate_values(source_type)
+        if not matched:
+            field = f'field {handler.field_name!r}' if handler.field_name else 'the annotation'
+            raise TypeError(f'{self.model_type.__name__}.validator() found no matching model '
+                            f'in {field} ({source_type!r})')
+        return handler(annotated)
 
-    def _annotate_values(self, source_type: Any) -> Any:
-        '''Retain the generated list/union structure and its existing metadata.'''
+    def _annotate_values(self, source_type: Any) -> tuple[Any, bool]:
+        '''Return the field annotation and whether a model value received a decoder.'''
         if source_type is self.model_type:
-            return Annotated[source_type, PlainValidator(self._deserialize, json_schema_input_type=dict)]
+            decoder = PlainValidator(self._deserialize, json_schema_input_type=dict)
+            return Annotated[source_type, decoder], True
 
         origin = get_origin(source_type)
         arguments = get_args(source_type)
-        if origin is list:
-            return Annotated[list[self._annotate_values(arguments[0])], WrapValidator(self._validate_list)]
+        if origin is list and arguments:
+            item, matched = self._annotate_values(arguments[0])
+            if matched:
+                return Annotated[list[item], WrapValidator(self._validate_list)], True
         if origin in (Union, UnionType):
-            return reduce(or_, (self._annotate_values(argument) for argument in arguments))
+            # The Rune decoder already handles both inline values and references.
+            # A separate BaseReference branch accepts unbound tokens and adds spurious errors.
+            if BaseReference in arguments:
+                reference_type = self.model_type | BaseReference
+                if source_type in (reference_type, reference_type | None):
+                    arguments = tuple(arg for arg in arguments if arg is not BaseReference)
+            members = [self._annotate_values(arg) for arg in arguments]
+            return reduce(or_, (member for member, _ in members)), any(found for _, found in members)
         if origin is Annotated:
-            return Annotated[self._annotate_values(arguments[0]), *arguments[1:]]
-        return source_type
+            value, matched = self._annotate_values(arguments[0])
+            return Annotated[value, *arguments[1:]], matched
+        return source_type, False
 
     def _deserialize(self, value: Any) -> Any:
         value = rune_unwrap_proxy(value)

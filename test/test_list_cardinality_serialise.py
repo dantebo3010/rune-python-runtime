@@ -1,10 +1,8 @@
 '''Writing (0..*) attributes whose serializer wraps the whole list.
 
-The generator puts the serializer and validator around the whole list, so the
-list reaches `serialise` in a single call: for a list attribute with metadata,
-and for every list attribute in a generated bundle. `deserialize` already
-handles this (see test_list_cardinality_with_meta.py); these tests cover the
-writing side.
+The generator places the serializer around the whole list, so `serialise`
+receives all items in a single call. The corresponding field validation
+tests are in test_list_cardinality_with_meta.py.
 '''
 import json
 from enum import Enum

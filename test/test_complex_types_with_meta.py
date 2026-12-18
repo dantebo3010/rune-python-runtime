@@ -57,6 +57,15 @@ class OptionalLoanBook(BaseDataClass):
                      CashFlow.validator()] = Field(None, validate_default=True)
 
 
+class ReferenceLoanBook(BaseDataClass):
+    '''Generated reference fields accepting inline cash flows and reference tokens.'''
+    refd: Annotated[CashFlow | BaseReference | None,
+                    CashFlow.serializer(), CashFlow.validator(('@key', '@ref'))] = None
+    refs: Annotated[list[CashFlow | BaseReference | None],
+                    CashFlow.serializer(), CashFlow.validator(('@key', '@ref'))] = Field(default_factory=list)
+    _KEY_REF_CONSTRAINTS = {'refd': {'@ref'}, 'refs': {'@ref'}}
+
+
 class KeyedEntity(BaseDataClass):
     '''Key-bearing value from the metadata reuse reproduction in issue #15.'''
     model_config = ConfigDict(defer_build=True)
@@ -238,6 +247,68 @@ def test_complex_field_revalidation_enforces_cardinality(bounded_loan_book):
         model.validate_model()
     with pytest.raises(ValidationError):
         model.rune_serialize()
+
+
+def test_reference_fields_report_only_the_invalid_inline_values(load_model):
+    '''Report the actual field and list index without Pydantic union branch labels.'''
+    invalid = {'currency': 'EURO', 'amount': '1'}
+    with pytest.raises(ValidationError) as error:
+        load_model(ReferenceLoanBook, {'refd': invalid, 'refs': [None, invalid]})
+
+    assert [(e['loc'], e['type']) for e in error.value.errors()] == [
+        (('refd', 'currency'), 'string_too_long'),
+        (('refs', 1, 'currency'), 'string_too_long'),
+    ]
+
+
+def test_reference_fields_reject_bare_reference_markers():
+    '''A BaseReference instance has neither a target nor a resolvable key.'''
+    with pytest.raises(ValidationError) as error:
+        ReferenceLoanBook(refd=BaseReference(), refs=[BaseReference()])
+
+    assert [e['loc'] for e in error.value.errors()] == [('refd',), ('refs', 0)]
+
+
+def test_reference_fields_reject_dangling_tokens_on_revalidation():
+    '''Allow staged resolution on input, then reject tokens that remain unresolved.'''
+    missing = {'@ref': 'missing'}
+    model = ReferenceLoanBook.model_validate({'refd': missing, 'refs': [missing]})
+
+    with pytest.raises(ValidationError) as error:
+        model.validate_model()
+    assert [e['loc'] for e in error.value.errors()] == [('refd',), ('refs', 0)]
+    with pytest.raises(ValidationError):
+        model.rune_serialize()
+
+
+def test_reference_fields_resolve_and_round_trip(load_model):
+    '''The scalar can refer forward to a keyed list item alongside a nullable item.'''
+    data = {'refd': {'@ref': 'loan'}, 'refs': [None, {'@key': 'loan', 'currency': 'EUR', 'amount': '1'}]}
+    model = load_model(ReferenceLoanBook, data)
+
+    assert model.refd is model.refs[1]
+    assert model.validate_model() == []
+    assert model.model_dump(mode='json') == data
+
+
+def test_complex_validator_rejects_mismatched_field_at_schema_build():
+    '''A validator for another model cannot silently lose Rune metadata.'''
+    with pytest.raises(TypeError, match=r'CashFlow\.validator\(\).*KeyedEntity'):
+        class WrongHolder(BaseDataClass):
+            item: Annotated[KeyedEntity, CashFlow.validator()]
+
+
+def test_complex_validator_rejects_mismatched_deferred_list_on_rebuild():
+    '''Check the completed annotation when the generator rebuilds a bundle.'''
+    class DeferredHolder(BaseDataClass):
+        model_config = ConfigDict(defer_build=True)
+        items: None = None
+
+    field = DeferredHolder.model_fields['items']
+    field.annotation = list[KeyedEntity | BaseReference | None]
+    field.metadata.append(CashFlow.validator())
+    with pytest.raises(TypeError, match=r'CashFlow\.validator\(\).*KeyedEntity'):
+        DeferredHolder.model_rebuild(force=True)
 
 
 def test_complex_type_preserves_subtype_identity():
