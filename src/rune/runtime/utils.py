@@ -434,10 +434,11 @@ def rune_add_to_list(rune_list: list, value: Any) -> None:
     Adds a value to a list-like attribute of a rune model object.
 
     Parameters:
-    obj (Any): The object whose attribute is to be modified.
-    attrib (str): The list-like attribute to add the value to.
-    value (Any): The value to add to the attribute.
+    rune_list (list): The list to add the value to.
+    value (Any): The value to add to the list.
     '''
+    if value is None:
+        return
     if isinstance(rune_list, MutableSequence):
         if isinstance(value, MutableSequence):
             rune_list.extend(value)
@@ -445,7 +446,7 @@ def rune_add_to_list(rune_list: list, value: Any) -> None:
             rune_list.append(value)
     else:
         raise TypeError(
-            "The rune_list for rune_add_to_list has to be an isntance of list "
+            "The rune_list for rune_add_to_list has to be an instance of list "
             "and cannot be None.")
 
 
