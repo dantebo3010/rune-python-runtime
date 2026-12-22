@@ -255,3 +255,31 @@ def test_rune_check_one_of_treats_empty_cow_list_as_absent_on_model():
     holder.label = "x"
 
     assert rune_check_one_of(holder, "items", "label") is True
+
+def test_rune_add_to_list_ignores_none():
+    items = ['a']
+    rune_add_to_list(items, None)
+    assert items == ['a']
+
+    empty = []
+    rune_add_to_list(empty, None)
+    assert empty == []
+
+
+def test_rune_add_to_list_appends_and_extends():
+    items = ['a']
+    rune_add_to_list(items, 'b')
+    rune_add_to_list(items, ['c', 'd'])
+    assert items == ['a', 'b', 'c', 'd']
+
+
+@pytest.mark.parametrize('value', [0, False, ''])
+def test_rune_add_to_list_keeps_falsy_values(value):
+    items = []
+    rune_add_to_list(items, value)
+    assert items == [value]
+
+
+def test_rune_add_to_list_rejects_non_list_target():
+    with pytest.raises(TypeError):
+        rune_add_to_list(None, 'x')
